@@ -122,6 +122,114 @@ Readable modules: `src/atp/*`
 4. `fetch` writes third-party skill content to local project directories.
 5. `review --reject` uses git rollback/clean; safer than before but still can affect worktree state.
 
+## Core behavior inferred from exported APIs and tests
+
+Even though the source is obfuscated, the module exports and tests expose a useful high-level model:
+
+### Signal extraction
+
+Module: `src/gep/signals.js` (obfuscated)
+
+Exports include `extractSignals`, `analyzeRecentHistory`, `hasOpportunitySignal`, and signal profiles such as:
+
+- `perf_bottleneck`
+- `capability_gap`
+- `user_feature_request`
+- `user_improvement_suggestion`
+- `recurring_error`
+- `tool_bypass`
+- `evolution_stagnation_detected`
+
+Likely role: turn logs/history/user requests into normalized signals used by selection and mutation.
+
+### Gene / capsule selection
+
+Module: `src/gep/selector.js` (obfuscated)
+
+Exports include `selectGene`, `selectCapsule`, `selectGeneAndCapsule`, `scoreGeneSemantic`, `computeDriftIntensity`, `isEpigeneticallySuppressed`, and `buildSelectorDecision`.
+
+Observed behavior from tests:
+
+- Selects genes by signal match and semantic-ish token overlap.
+- Supports memory advice via `preferredGeneId` and `bannedGeneIds`.
+- Drift intensity decays as memory evidence increases; less evidence means more exploration.
+- Banned genes are skipped even under drift mode.
+- Genes can be epigenetically suppressed by environment-specific negative marks (`boost <= -0.3`).
+- If all candidates are suppressed/banned, selector returns `null`, allowing upstream mutation/new-gene creation.
+
+### Mutation gating
+
+Module: `src/gep/mutation.js` (obfuscated)
+
+Exports include `buildMutation`, `normalizeMutation`, `isValidMutation`, `isHighRiskMutationAllowed`, and `isHighRiskPersonality`.
+
+Observed behavior from tests:
+
+- Error signals bias category toward `repair`.
+- Opportunity signals can bias toward `innovate`.
+- High-risk mutations are downgraded unless the personality state has enough rigor and low enough risk tolerance.
+
+### Strategy presets
+
+Module: `src/gep/strategy.js` (obfuscated)
+
+Exported strategy presets:
+
+- `balanced`: repair 0.2, optimize 0.2, innovate 0.5, explore 0.1
+- `innovate`: repair 0.05, optimize 0.1, innovate 0.8, explore 0.05
+- `harden`: repair 0.4, optimize 0.35, innovate 0.2, explore 0.05
+- `repair-only`: repair 0.8, optimize 0.18, innovate 0, explore 0.02
+- `early-stabilize`: repair 0.6, optimize 0.22, innovate 0.15, explore 0.03
+- `steady-state`: repair 0.55, optimize 0.25, innovate 0.05, explore 0.15
+
+`EVOLVE_STRATEGY` can force a preset; saturation signals trigger `steady-state`.
+
+### Memory graph
+
+Module: `src/gep/memoryGraph.js` (obfuscated)
+
+Exports include `recordSignalSnapshot`, `recordHypothesis`, `recordAttempt`, `recordOutcomeFromState`, `getMemoryAdvice`, and `computePredictiveBoost`.
+
+Observed behavior from tests:
+
+- Events are persisted to `memory_graph.jsonl` and state to `memory_graph_state.json`.
+- Signal keys are deterministic hashes of normalized signal sets.
+- `getMemoryAdvice` can prefer or ban genes based on historical outcomes.
+- Regression tests explicitly protect against repeatedly selecting a saturated failing gene, including when drift is enabled.
+
+### Prompt protocol
+
+Module: `src/gep/prompt.js` (obfuscated)
+
+Exports include `buildGepPrompt`, `buildInplaceGepPrompt`, `buildReusePrompt`, and helpers for narrative/lessons/principles blocks.
+
+Observed prompt constraints:
+
+- The generated agent prompt demands raw JSON first, not markdown.
+- It includes GEP protocol, object-model, ethics, local-state, safety, and failure-streak sections.
+- Tests ensure old inline status-write command blocks are no longer embedded.
+
+### Solidify / validation
+
+Module: `src/gep/solidify.js` (obfuscated)
+
+Exports include `solidify`, `computeProcessScores`, `checkConstraints`, `runValidations`, `detectDestructiveChanges`, `computeBlastRadius`, `applyEpigeneticMarks`, and `adaptGeneFromLearning`.
+
+Observed behavior from tests:
+
+- Validation command allowlist accepts `node`, `npm`, `npx` but blocks shell metacharacters, command substitution, `node -e`, `node --eval`, `node -p`, and unknown commands.
+- Constraint counting excludes metadata/log paths and focuses on code paths.
+- Hollow commits that only modify GEP metadata are flagged.
+- Process scores include validation pass rate and blast-control signals.
+- Failure classification separates hard failures (destructive/protocol) from soft retryable failures (validation/unknown).
+
+## Validation performed
+
+Selected unit tests passed locally:
+
+- Command: `node --test test/selector.test.js test/mutation.test.js test/strategy.test.js test/memoryGraph.test.js test/prompt.test.js test/solidify-helpers.test.js`
+- Result: 142 tests passed, 0 failed.
+
 ## Practical recommendation
 
 Use only in a clean disposable repo/container. For source-level understanding, focus first on readable adapter/proxy/asset-store/git/validator surfaces, and request readable source for the GPL-tagged core before trusting the GEP claims.
